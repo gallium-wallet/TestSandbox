@@ -38,14 +38,20 @@ Three small windows. Type in one and the others follow, over the pipes.
 Each window lists what its program tried once it was locked in, and
 whether the system allowed it:
 
-|                         | App     | Signer  | Bluetooth |
-|-------------------------|---------|---------|-----------|
-| Internet                | allowed | blocked | blocked   |
-| Pretend wallet file     | blocked | allowed | blocked   |
-| Your home folder        | blocked | allowed, blocked on Windows | blocked |
-| Starting a program      | blocked | blocked | blocked   |
-| Writing a file elsewhere (tried on Linux only) | blocked | blocked | blocked |
-| Another program's memory (tried on Windows and Linux) | blocked | blocked | blocked |
+| Tried                     | Tried on              | App     | Signer  | Bluetooth |
+|---------------------------|-----------------------|---------|---------|-----------|
+| Internet                  | all                   | allowed | blocked | blocked   |
+| Pretend wallet file       | all                   | blocked | allowed | blocked   |
+| Your home folder          | macOS, Linux          | blocked | allowed | blocked   |
+| Your home folder          | Windows               | blocked | blocked | blocked   |
+| Starting a program        | all                   | blocked | blocked | blocked   |
+| Another program's memory  | Windows, Linux        | blocked | blocked | blocked   |
+| Writing a file elsewhere  | Linux                 | blocked | blocked | blocked   |
+| A proxy on this computer  | Windows               | blocked, though a wallet would want it | not tried | not tried |
+
+These are results from real runs: macOS on Apple silicon, Windows on a
+64-bit Intel/AMD PC, and Linux 6.12 (Debian 13 in a container, X11). Not
+tried yet: Linux on a real desktop or with Wayland, and ARM on Linux.
 
 "Replace" in the app closes a pipe: that program ends, and the launcher
 starts a new one with new pipes. Closing the app ends everything.
