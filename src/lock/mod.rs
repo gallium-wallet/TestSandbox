@@ -1,5 +1,5 @@
 //! What each program may do, and trying it out. On macOS a program locks
-//! itself in; on Windows the launcher starts it inside its AppContainer.
+//! itself in, and so it does on Linux; on Windows the launcher starts it inside its AppContainer.
 
 use std::io::{self, ErrorKind};
 
@@ -7,6 +7,10 @@ use std::io::{self, ErrorKind};
 mod macos;
 #[cfg(target_os = "macos")]
 pub use macos::{lock_and_try, open_launcher};
+#[cfg(target_os = "linux")]
+mod linux;
+#[cfg(target_os = "linux")]
+pub use linux::{lock_and_try, open_launcher};
 #[cfg(windows)]
 mod windows;
 #[cfg(windows)]

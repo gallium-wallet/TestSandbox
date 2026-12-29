@@ -1,8 +1,8 @@
 # TestSandbox
 
 A small experiment for the Bitcoin wallet Gallium: can a wallet be split
-into programs that the operating system itself keeps apart, on macOS and
-on Windows, while the user just sees normal windows?
+into programs that the operating system itself keeps apart, on macOS,
+Windows and Linux, while the user just sees normal windows?
 
 It is not a wallet. The wallet file in it is a pretend one, and the
 "Bluetooth" program has no radio code.
@@ -42,9 +42,10 @@ whether the system allowed it:
 |-------------------------|---------|---------|-----------|
 | Internet                | allowed | blocked | blocked   |
 | Pretend wallet file     | blocked | allowed | blocked   |
-| Your home folder        | blocked | allowed on macOS, blocked on Windows | blocked |
+| Your home folder        | blocked | allowed, blocked on Windows | blocked |
 | Starting a program      | blocked | blocked | blocked   |
-| Another program's memory (tried on Windows only) | blocked | blocked | blocked |
+| Writing a file elsewhere (tried on Linux only) | blocked | blocked | blocked |
+| Another program's memory (tried on Windows and Linux) | blocked | blocked | blocked |
 
 "Replace" in the app closes a pipe: that program ends, and the launcher
 starts a new one with new pipes. Closing the app ends everything.
@@ -58,13 +59,22 @@ starts a new one with new pipes. Closing the app ends everything.
   `programs`, and the signer use the folder `wallets`. The AppContainers
   are removed at the end.
 
+- **Linux**: each program locks itself in, with Landlock (which files) and
+  seccomp (which system calls), and does not run without them. Linux 5.19
+  or newer is needed, with Landlock on.
+
+On Linux a program may still talk to the desktop's services (D-Bus, the
+window system), and could ask one of them to act for it. Closing that
+takes more than these two locks, such as an AppArmor or SELinux policy.
+
 It does not protect against other programs you run: on Windows an
 ordinary program can still open the signer's memory (`log.txt` says so).
 On Windows the app cannot reach a proxy such as Tor on the same computer;
 its window shows that as "NOT AS PLANNED".
 
 On Windows each program tries to connect to `1.1.1.1:443` to see whether
-the internet is blocked, and sends nothing. On macOS nothing is sent.
+the internet is blocked, and sends nothing. On macOS and Linux it does not
+connect at all.
 
 ## Building
 
@@ -74,6 +84,9 @@ Gallium's repository. The macOS build is signed on a Mac, for that Mac.
     sh build.sh             dist/TestSandbox.app (Apple silicon)
     sh build-windows.sh     dist/windows/TestSandbox-windows.zip (64-bit
                             Intel/AMD): unpack, run TestSandbox.exe
+
+    sh build-linux.sh       dist/linux/TestSandbox-*.tar.gz (64-bit Intel/AMD
+                            and ARM): unpack, run TestSandbox
 
 A run that types and clicks by itself, with a log:
 
@@ -85,7 +98,7 @@ A run that types and clicks by itself, with a log:
 - `src/bin/app.rs`: the app; passes on what is typed.
 - `src/bin/signer.rs`, `src/bin/bluetooth.rs`: both are `src/helper.rs`,
   locked in differently.
-- `src/lock/`: the macOS sandboxes, and trying out what is allowed.
+- `src/lock/`: the macOS and Linux sandboxes, and trying out what is allowed.
 - `src/wire.rs`: texts over a pipe; taking pipes from the launcher.
 - `src/ui.rs`: the window.
 

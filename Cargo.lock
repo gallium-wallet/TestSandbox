@@ -4159,6 +4159,7 @@ dependencies = [
 name = "testsandbox"
 version = "0.1.0"
 dependencies = [
+ "fontique",
  "libc",
  "slint",
  "windows-sys 0.61.2",

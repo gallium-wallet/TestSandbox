@@ -1,7 +1,8 @@
-//! The launcher: starts the three programs, connects them with pipes, and
+//! macOS and Linux. The launcher starts the three programs, connects them with pipes, and
 //! then only waits for one of them to end. It has no window, no network
 //! code and reads nothing from the programs it starts. The one message it
 //! answers is macOS's "opened again" (`reopen`): it brings the app forward.
+//! Linux has no such message: opened again, it starts a second set.
 //! It does not use the library (which has the window code), only libc.
 //!
 //!     app <== two pipes ==> signer
@@ -10,13 +11,17 @@
 //! The app gets its pipe ends over a one-way socket (its stdin), so that
 //! it can be given new ones when the signer or Bluetooth is replaced.
 
-use std::ffi::{CString, c_char, c_int, c_void};
+use std::ffi::c_int;
+#[cfg(target_os = "macos")]
+use std::ffi::{CString, c_char, c_void};
 use std::io;
 use std::os::fd::{AsRawFd, FromRawFd, OwnedFd};
+#[cfg(target_os = "macos")]
 use std::os::unix::ffi::OsStrExt;
 use std::path::{Path, PathBuf};
 use std::time::{Duration, Instant};
 
+#[cfg(target_os = "macos")]
 unsafe extern "C" {
     fn _NSGetEnviron() -> *mut *const *mut c_char;
     fn posix_spawn_file_actions_addinherit_np(
@@ -26,10 +31,12 @@ unsafe extern "C" {
 }
 
 /// Only the descriptors named for it reach the new program.
+#[cfg(target_os = "macos")]
 const CLOEXEC_DEFAULT: libc::c_short = 0x4000;
 /// More replacements than this within a minute: something is wrong.
 const MAX_RESTARTS: usize = 5;
 
+#[cfg(target_os = "macos")]
 fn check(rc: c_int) -> io::Result<()> {
     match rc {
         0 => Ok(()),
@@ -65,7 +72,21 @@ fn socketpair() -> io::Result<(OwnedFd, OwnedFd)> {
     own(fds)
 }
 
+/// Starts `exe` with the given stdin and stdout (none: ours). All our other
+/// descriptors are close-on-exec.
+#[cfg(target_os = "linux")]
+fn spawn(exe: &Path, stdin: &OwnedFd, stdout: Option<&OwnedFd>) -> io::Result<libc::pid_t> {
+    let mut command = std::process::Command::new(exe);
+    command.stdin(stdin.try_clone()?);
+    if let Some(o) = stdout {
+        command.stdout(o.try_clone()?);
+    }
+    // Waited for by its number, with the others.
+    Ok(command.spawn()?.id() as libc::pid_t)
+}
+
 /// Starts `exe` with the given stdin and stdout (none: ours).
+#[cfg(target_os = "macos")]
 fn spawn(exe: &Path, stdin: &OwnedFd, stdout: Option<&OwnedFd>) -> io::Result<libc::pid_t> {
     let path = CString::new(exe.as_os_str().as_bytes()).map_err(io::Error::other)?;
     let argv = [path.as_ptr() as *mut c_char, std::ptr::null_mut()];
@@ -159,6 +180,7 @@ impl Helper {
 /// Being an application to macOS, as little as it takes: without it macOS
 /// finds nobody who answers when the user opens TestSandbox again (error
 /// -600). Written against the Objective-C runtime, to need no crates.
+#[cfg(target_os = "macos")]
 mod reopen {
     use std::ffi::{CStr, c_char, c_void};
     use std::mem::transmute;
@@ -235,6 +257,15 @@ mod reopen {
     }
 }
 
+#[cfg(target_os = "linux")]
+pub fn main() {
+    if let Err(e) = start_and_watch() {
+        eprintln!("launcher: {e}");
+        std::process::exit(1);
+    }
+}
+
+#[cfg(target_os = "macos")]
 pub fn main() {
     // Starting and waiting on a thread of its own: AppKit wants this one.
     std::thread::spawn(|| {
@@ -247,14 +278,32 @@ pub fn main() {
     reopen::answer();
 }
 
-fn start_and_watch() -> io::Result<()> {
+/// The folder the wallets folder is in, and the app, signer and Bluetooth.
+#[cfg(target_os = "macos")]
+fn places() -> io::Result<(PathBuf, [PathBuf; 3])> {
     // TestSandbox.app/Contents/MacOS/launcher
     let exe = std::env::current_exe()?.canonicalize()?;
     let contents = exe.ancestors().nth(2).ok_or_else(|| io::Error::other("not in its bundle"))?;
     let beside = contents.ancestors().nth(2).ok_or_else(|| io::Error::other("not in its bundle"))?;
     let program = |app: &str, exe: &str| contents.join("Helpers").join(app).join("Contents/MacOS").join(exe);
+    Ok((beside.into(), [
+        program("Test App.app", "app"),
+        program("Test Signer.app", "signer"),
+        program("Test Bluetooth.app", "bluetooth"),
+    ]))
+}
 
-    // Something to protect: a pretend wallet file next to the bundle.
+#[cfg(target_os = "linux")]
+fn places() -> io::Result<(PathBuf, [PathBuf; 3])> {
+    let exe = std::env::current_exe()?.canonicalize()?;
+    let folder = exe.parent().ok_or_else(|| io::Error::other("in no folder"))?;
+    Ok((folder.into(), ["app", "signer", "bluetooth"].map(|p| folder.join("programs").join(p))))
+}
+
+fn start_and_watch() -> io::Result<()> {
+    let (beside, [app, signer, bluetooth]) = places()?;
+
+    // Something to protect: a pretend wallet file next to the launcher or its bundle.
     let wallet = beside.join("wallets/pretend-wallet.txt");
     if !wallet.exists() {
         std::fs::create_dir_all(beside.join("wallets"))?;
@@ -265,15 +314,16 @@ fn start_and_watch() -> io::Result<()> {
     // One way only: the launcher never listens to the app.
     // SAFETY: our own socket.
     check_errno(unsafe { libc::shutdown(to_app.as_raw_fd(), libc::SHUT_RD) })?;
-    let app = spawn(&program("Test App.app", "app"), &app_end, None)?;
+    let app = spawn(&app, &app_end, None)?;
     drop(app_end);
+    #[cfg(target_os = "macos")]
     reopen::APP.store(app, std::sync::atomic::Ordering::Relaxed);
     eprintln!("launcher: app started (pid {app})");
 
     let helper = |name, tag, exe| Helper { name, tag, exe, pid: None, starts: Vec::new() };
     let mut helpers = [
-        helper("signer", b'S', program("Test Signer.app", "signer")),
-        helper("bluetooth", b'B', program("Test Bluetooth.app", "bluetooth")),
+        helper("signer", b'S', signer),
+        helper("bluetooth", b'B', bluetooth),
     ];
     for h in &mut helpers {
         if let Err(e) = h.start(&to_app) {

@@ -12,8 +12,12 @@ wine = []
 [dependencies]
 slint = { version = "=1.19.1", default-features = false, features = ["std", "compat-1-2", "backend-winit", "renderer-femtovg", "accessibility"] }
 
-[target.'cfg(target_os = "macos")'.dependencies]
+[target.'cfg(unix)'.dependencies]
 libc = "0.2"
+
+[target.'cfg(target_os = "linux")'.dependencies]
+# Fontconfig is loaded when run: there is none to link with in the container.
+fontique = { version = "0.12", default-features = false, features = ["fontconfig-dlopen"] }
 
 [target.'cfg(windows)'.dependencies]
 # Software drawing too, should OpenGL not work in an AppContainer.

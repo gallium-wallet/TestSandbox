@@ -31,7 +31,7 @@ pub fn receive(r: &mut impl Read) -> io::Result<String> {
 
 pub use system::{from_launcher, take_pipes};
 
-#[cfg(target_os = "macos")]
+#[cfg(unix)]
 mod system {
     use std::fs::File;
     use std::io;
