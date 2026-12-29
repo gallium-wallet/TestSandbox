@@ -1,0 +1,41 @@
+//! What each program may do, and trying it out. On macOS a program locks
+//! itself in; on Windows the launcher starts it inside its AppContainer.
+
+use std::io::{self, ErrorKind};
+
+#[cfg(target_os = "macos")]
+mod macos;
+#[cfg(target_os = "macos")]
+pub use macos::{lock_and_try, open_launcher};
+#[cfg(windows)]
+mod windows;
+#[cfg(windows)]
+pub use windows::{lock_and_try, open_launcher};
+
+#[derive(Clone, Copy, PartialEq)]
+pub enum Role {
+    App,
+    Signer,
+    Bluetooth,
+}
+
+pub struct Tried {
+    pub what: &'static str,
+    pub result: String,
+    pub as_planned: bool,
+}
+
+fn tried<T>(what: &'static str, should_work: bool, r: io::Result<T>) -> Tried {
+    let (result, as_planned) = match r {
+        Ok(_) => ("allowed".to_string(), should_work),
+        Err(e) if e.kind() == ErrorKind::PermissionDenied || is_child_blocked(&e) => ("blocked".to_string(), !should_work),
+        Err(e) => (format!("unclear: {e}"), false),
+    };
+    Tried { what, result, as_planned }
+}
+
+/// Windows' own error for a process that may not start others
+/// (ERROR_CHILD_PROCESS_BLOCKED).
+fn is_child_blocked(e: &io::Error) -> bool {
+    cfg!(windows) && e.raw_os_error() == Some(367)
+}
