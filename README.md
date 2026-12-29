@@ -38,20 +38,47 @@ Three small windows. Type in one and the others follow, over the pipes.
 Each window lists what its program tried once it was locked in, and
 whether the system allowed it:
 
-| Tried                     | Tried on              | App     | Signer  | Bluetooth |
-|---------------------------|-----------------------|---------|---------|-----------|
-| Internet                  | all                   | allowed | blocked | blocked   |
-| Pretend wallet file       | all                   | blocked | allowed | blocked   |
-| Your home folder          | macOS, Linux          | blocked | allowed | blocked   |
-| Your home folder          | Windows               | blocked | blocked | blocked   |
-| Starting a program        | all                   | blocked | blocked | blocked   |
-| Another program's memory  | Windows, Linux        | blocked | blocked | blocked   |
-| Writing a file elsewhere  | Linux                 | blocked | blocked | blocked   |
-| A proxy on this computer  | Windows               | blocked, though a wallet would want it | not tried | not tried |
+### macOS
 
-These are results from real runs: macOS on Apple silicon, Windows on a
-64-bit Intel/AMD PC, and Linux 6.12 (Debian 13 in a container, X11). Not
-tried yet: Linux on a real desktop or with Wayland, and ARM on Linux.
+Apple silicon.
+
+|                          | App     | Signer  | Bluetooth |
+|--------------------------|---------|---------|-----------|
+| Internet                 | allowed | blocked | blocked   |
+| Pretend wallet file      | blocked | allowed | blocked   |
+| Your home folder         | blocked | allowed | blocked   |
+| Starting a program       | blocked | blocked | blocked   |
+
+### Windows
+
+A 64-bit Intel/AMD PC.
+
+|                          | App     | Signer  | Bluetooth |
+|--------------------------|---------|---------|-----------|
+| Internet                 | allowed | blocked | blocked   |
+| Pretend wallet file      | blocked | allowed | blocked   |
+| Your home folder         | blocked | blocked | blocked   |
+| Starting a program       | blocked | blocked | blocked   |
+| Another program's memory | blocked | blocked | blocked   |
+| A proxy on this computer | blocked | -       | -         |
+
+The app should reach a proxy (Tor, for example): that is not solved yet.
+
+### Linux
+
+Linux 6.12, Debian 13 in a container, X11. Not tried yet: a real desktop,
+Wayland, ARM.
+
+|                          | App     | Signer  | Bluetooth |
+|--------------------------|---------|---------|-----------|
+| Internet                 | allowed | blocked | blocked   |
+| Pretend wallet file      | blocked | allowed | blocked   |
+| Your home folder         | blocked | allowed | blocked   |
+| Writing a file elsewhere | blocked | blocked | blocked   |
+| Starting a program       | blocked | blocked | blocked   |
+| Another program's memory | blocked | blocked | blocked   |
+
+## Replacing and closing
 
 "Replace" in the app closes a pipe: that program ends, and the launcher
 starts a new one with new pipes. Closing the app ends everything.
@@ -64,7 +91,6 @@ starts a new one with new pipes. Closing the app ends everything.
   own, without administrator rights. It lets the three read the folder
   `programs`, and the signer use the folder `wallets`. The AppContainers
   are removed at the end.
-
 - **Linux**: each program locks itself in, with Landlock (which files) and
   seccomp (which system calls), and does not run without them. Linux 5.19
   or newer is needed, with Landlock on.
