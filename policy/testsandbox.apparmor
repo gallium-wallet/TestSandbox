@@ -85,6 +85,7 @@ profile testsandbox-x11 {
   /{usr/,}bin/{dash,bash,sh} ix,
   /usr/bin/xkbcomp ix,
   owner /tmp/server-*.xkm rw,
+  owner @{run}/user/*/server-*.xkm rw,
   /var/lib/xkb/{,**} rw,
   owner /tmp/.X[0-9]*-lock rwl,
   owner /tmp/.tX[0-9]*-lock rwl,

@@ -91,23 +91,109 @@ in, and whether each is its own or the system's. The app shares only the
 network with the system; the signer and Bluetooth share nothing.
 
 Not every Linux can do all of it. What is missing is left out, and the
-windows say "NOT AS PLANNED":
-
-|                                  | Boxes | App starting programs over D-Bus | Bluetooth asking other services |
-|----------------------------------|-------|----------------------------------|---------------------------------|
-| Ubuntu, with the policy          | yes   | blocked                          | blocked                         |
-| Fedora, with the policy          | yes   | blocked                          | blocked                         |
-| Debian 13, with the policy       | yes   | allowed                          | allowed                         |
-| Arch, with AppArmor and policy   | yes   | allowed                          | allowed                         |
-| Arch, without AppArmor           | yes   | allowed                          | allowed                         |
-| Ubuntu, without the policy       | no    | allowed                          | allowed                         |
-
-In all but the last the signer reaches no D-Bus. Debian's kernel and
-Arch's D-Bus program cannot filter D-Bus messages.
+windows say "NOT AS PLANNED": see "How the systems compare".
 
 Tried in virtual machines: GNOME on Wayland (all four), KDE on Wayland
 (Arch), XFCE on X11 (Ubuntu). Not tried yet: a real graphics card, ARM, USB
 devices, cameras and card readers in the box.
+
+## How the systems compare
+
+What could a program do here if someone took it over? From the most to the
+least secure:
+
+| Place | Setup | What is left open |
+|---|---|---|
+| 🥇 1 | **Ubuntu or Fedora, policy and boxes, Wayland** | Nothing we tried |
+| 🥈 2 | Ubuntu or Fedora, policy, no boxes, Wayland | Nothing in the table, but one layer fewer |
+| 🥉 3 | Ubuntu, policy and boxes, X11 with servers of their own | Nothing to the three, but other programs you run can work the signer's window |
+| 4 | macOS | The signer reads your home folder; less was tried |
+| 5 | Windows, AppContainers | Any ordinary program can read the signer's memory; less was tried |
+| 6 | Debian or Arch, boxes, Wayland (policy or not); Fedora without the policy; Arch with the policy and no boxes | The app can start programs outside its sandbox |
+| 7 | The same on X11 with servers of their own | The same, and as in 3 |
+| 8 | No boxes, Wayland: Ubuntu, Fedora and Arch without the policy, Debian always | The app and the signer can both start programs outside |
+| 9 | Ubuntu or Fedora, policy, plain X11 | The app can work the signer's window |
+| 10 | Plain X11: Debian or Arch with boxes, Arch with only the policy, Fedora with only boxes | That, and starting programs outside |
+| 11 | Plain X11, no boxes: Ubuntu, Fedora and Arch without the policy, Debian always | Everything in the table |
+
+In short:
+
+- **Wayland matters most.** On plain X11 a hacked app can type and click in
+  the signer, so it could approve its own payment. No policy or box helps.
+- **Then the policy**, but only Ubuntu's and Fedora's also stop the app from
+  starting programs over D-Bus.
+- **Then the boxes.** They work on all four, and keep the signer from D-Bus
+  where the policy cannot. Ubuntu needs the policy to make them.
+
+The order is a judgement: working the signer's window counts as worst, then
+the signer getting out, then the app getting out. macOS and Windows are
+placed with less certainty, as fewer things were tried there.
+
+### Every combination
+
+✅ closed, ❌ open, ? not tried, empty: does not apply. "Policy" is AppArmor or
+SELinux (`policy/`), "Boxes" are the namespaces, "own servers" is an X server
+for each of the app and Bluetooth.
+
+| Place | System | Policy | Boxes | Screen | App starts programs outside | App works the signer's window | Signer reaches D-Bus | Signer reads your home folder | Bluetooth asks other services | Bluetooth works the signer's window |
+|---|---|---|---|---|---|---|---|---|---|---|
+| 1 | Ubuntu 26.04 | yes | yes | Wayland | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ |
+| 1 | Fedora 45 | yes | yes | Wayland | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ |
+| 2 | Ubuntu 26.04 | yes | - | Wayland | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ |
+| 2 | Fedora 45 | yes | - | Wayland | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ |
+| 3 | Ubuntu 26.04 | yes | yes | X11, own servers | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ |
+| 4 | macOS | Seatbelt |  |  | ? | ? |  | ❌ | ? | ? |
+| 5 | Windows | AppContainers |  |  | ? | ? |  | ✅ | ? | ? |
+| 6 | Fedora 45 | - | yes | Wayland | ❌ | ✅ | ✅ | ✅ | ❌ | ✅ |
+| 6 | Debian 13 | yes | yes | Wayland | ❌ | ✅ | ✅ | ✅ | ❌ | ✅ |
+| 6 | Debian 13 | - | yes | Wayland | ❌ | ✅ | ✅ | ✅ | ❌ | ✅ |
+| 6 | Arch | yes | yes | Wayland | ❌ | ✅ | ✅ | ✅ | ❌ | ✅ |
+| 6 | Arch | yes | - | Wayland | ❌ | ✅ | ✅ | ✅ | ❌ | ✅ |
+| 6 | Arch | - | yes | Wayland | ❌ | ✅ | ✅ | ✅ | ❌ | ✅ |
+| 7 | Fedora 45 | - | yes | X11, own servers | ❌ | ✅ | ✅ | ✅ | ❌ | ✅ |
+| 7 | Debian 13 | yes | yes | X11, own servers | ❌ | ✅ | ✅ | ✅ | ❌ | ✅ |
+| 7 | Debian 13 | - | yes | X11, own servers | ❌ | ✅ | ✅ | ✅ | ❌ | ✅ |
+| 7 | Arch | yes | yes | X11, own servers | ❌ | ✅ | ✅ | ✅ | ❌ | ✅ |
+| 7 | Arch | - | yes | X11, own servers | ❌ | ✅ | ✅ | ✅ | ❌ | ✅ |
+| 8 | Ubuntu 26.04 | - | - | Wayland | ❌ | ✅ | ❌ | ❌ | ❌ | ✅ |
+| 8 | Fedora 45 | - | - | Wayland | ❌ | ✅ | ❌ | ❌ | ❌ | ✅ |
+| 8 | Debian 13 | yes | - | Wayland | ❌ | ✅ | ❌ | ✅ | ❌ | ✅ |
+| 8 | Debian 13 | - | - | Wayland | ❌ | ✅ | ❌ | ❌ | ❌ | ✅ |
+| 8 | Arch | - | - | Wayland | ❌ | ✅ | ❌ | ❌ | ❌ | ✅ |
+| 9 | Ubuntu 26.04 | yes | yes | X11 | ✅ | ❌ | ✅ | ✅ | ✅ | ❌ |
+| 9 | Ubuntu 26.04 | yes | - | X11 | ✅ | ❌ | ✅ | ✅ | ✅ | ❌ |
+| 9 | Fedora 45 | yes | yes | X11 | ✅ | ❌ | ✅ | ✅ | ✅ | ❌ |
+| 9 | Fedora 45 | yes | - | X11 | ✅ | ❌ | ✅ | ✅ | ✅ | ❌ |
+| 10 | Fedora 45 | - | yes | X11 | ❌ | ❌ | ✅ | ✅ | ❌ | ❌ |
+| 10 | Debian 13 | yes | yes | X11 | ❌ | ❌ | ✅ | ✅ | ❌ | ❌ |
+| 10 | Debian 13 | - | yes | X11 | ❌ | ❌ | ✅ | ✅ | ❌ | ❌ |
+| 10 | Arch | yes | yes | X11 | ❌ | ❌ | ✅ | ✅ | ❌ | ❌ |
+| 10 | Arch | yes | - | X11 | ❌ | ❌ | ✅ | ✅ | ❌ | ❌ |
+| 10 | Arch | - | yes | X11 | ❌ | ❌ | ✅ | ✅ | ❌ | ❌ |
+| 11 | Ubuntu 26.04 | - | - | X11 | ❌ | ❌ | ❌ | ❌ | ❌ | ❌ |
+| 11 | Fedora 45 | - | - | X11 | ❌ | ❌ | ❌ | ❌ | ❌ | ❌ |
+| 11 | Debian 13 | yes | - | X11 | ❌ | ❌ | ❌ | ✅ | ❌ | ❌ |
+| 11 | Debian 13 | - | - | X11 | ❌ | ❌ | ❌ | ❌ | ❌ | ❌ |
+| 11 | Arch | - | - | X11 | ❌ | ❌ | ❌ | ❌ | ❌ | ❌ |
+
+The same everywhere, macOS and Windows included: only the app has the
+internet, only the signer opens the wallet file, and none of the three can
+start a program itself.
+
+How this was found: each Linux row is a run of the three programs, 40 in
+all, in virtual machines without a desktop (Xvfb and Weston). Those that
+come out the same are one row: on Ubuntu without the policy, boxes cannot be
+made; on Fedora, the policy does not allow the X servers. "Starts programs"
+means that the user's systemd accepted the request; the test asks for a
+service that does not exist. "Works the window" means that the X server
+lets it see the screen, read keys and press them.
+
+What the table does not show: an app that gets out of its sandbox is an
+ordinary program of yours, which can read the wallet file. Even in first
+place the app may still talk to the desktop's own programs, over D-Bus on
+Fedora and the accessibility bus on Ubuntu. All of Linux's layers rest on
+one kernel. And nothing here protects against someone who has your password
+or takes over the whole computer.
 
 ## Replacing and closing
 
