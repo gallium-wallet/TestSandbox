@@ -11,6 +11,10 @@
 //! The app gets its pipe ends over a one-way socket (its stdin), so that
 //! it can be given new ones when the signer or Bluetooth is replaced.
 
+#[cfg(target_os = "linux")]
+#[path = "boxes.rs"]
+mod boxes;
+
 use std::ffi::c_int;
 #[cfg(target_os = "macos")]
 use std::ffi::{CString, c_char, c_void};
@@ -72,10 +76,18 @@ fn socketpair() -> io::Result<(OwnedFd, OwnedFd)> {
     own(fds)
 }
 
-/// Starts `exe` with the given stdin and stdout (none: ours). All our other
-/// descriptors are close-on-exec.
+/// Starts `exe` with the given stdin and stdout (none: ours), in a box of
+/// its own if this system lets us. All our other descriptors are
+/// close-on-exec.
 #[cfg(target_os = "linux")]
 fn spawn(exe: &Path, stdin: &OwnedFd, stdout: Option<&OwnedFd>) -> io::Result<libc::pid_t> {
+    // Only to compare: TESTSANDBOX_NO_BOX=1 leaves the boxes out.
+    if std::env::var_os("TESTSANDBOX_NO_BOX").is_none() {
+        match boxes::spawn(exe, stdin, stdout) {
+            Ok(pid) => return Ok(pid),
+            Err(e) => eprintln!("launcher: no box for {}: {e}", exe.display()),
+        }
+    }
     let mut command = std::process::Command::new(exe);
     command.stdin(stdin.try_clone()?);
     if let Some(o) = stdout {
@@ -309,6 +321,9 @@ fn start_and_watch() -> io::Result<()> {
         std::fs::create_dir_all(beside.join("wallets"))?;
         std::fs::write(&wallet, "Not a real wallet: only the signer may read this.\n")?;
     }
+
+    #[cfg(target_os = "linux")]
+    boxes::describe_outside();
 
     let (to_app, app_end) = socketpair()?;
     // One way only: the launcher never listens to the app.

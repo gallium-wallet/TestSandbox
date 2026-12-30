@@ -12,6 +12,7 @@ for a in $ARCHS; do
   mkdir -p $out/programs
   cp $bin/launcher $out/TestSandbox
   cp $bin/app $bin/signer $bin/bluetooth $out/programs/
+  cp testsandbox.apparmor $out/
   tar -C dist/linux/$a --owner=0 --group=0 --exclude=wallets -czf dist/linux/TestSandbox-$a.tar.gz TestSandbox
 done
 ls -l dist/linux/*.tar.gz'

@@ -1,0 +1,13 @@
+# Ubuntu 24.04 and newer: lets TestSandbox make its boxes (namespaces), and
+# restricts nothing. For any folder called TestSandbox, so only for testing:
+#   sudo cp testsandbox.apparmor /etc/apparmor.d/testsandbox
+#   sudo apparmor_parser -r /etc/apparmor.d/testsandbox
+# To remove it:
+#   sudo apparmor_parser -R /etc/apparmor.d/testsandbox
+#   sudo rm /etc/apparmor.d/testsandbox
+abi <abi/4.0>,
+include <tunables/global>
+
+profile testsandbox /**/TestSandbox/TestSandbox flags=(unconfined) {
+  userns,
+}

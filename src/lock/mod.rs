@@ -33,6 +33,7 @@ fn tried<T>(what: &'static str, should_work: bool, r: io::Result<T>) -> Tried {
     let (result, as_planned) = match r {
         Ok(_) => ("allowed".to_string(), should_work),
         Err(e) if e.kind() == ErrorKind::PermissionDenied || is_child_blocked(&e) => ("blocked".to_string(), !should_work),
+        Err(e) if not_in_box(&e) => ("not there".to_string(), !should_work),
         Err(e) => (format!("unclear: {e}"), false),
     };
     Tried { what, result, as_planned }
@@ -42,4 +43,10 @@ fn tried<T>(what: &'static str, should_work: bool, r: io::Result<T>) -> Tried {
 /// (ERROR_CHILD_PROCESS_BLOCKED).
 fn is_child_blocked(e: &io::Error) -> bool {
     cfg!(windows) && e.raw_os_error() == Some(367)
+}
+
+/// Linux: what the box does not have cannot be found; its root is read-only.
+fn not_in_box(e: &io::Error) -> bool {
+    cfg!(target_os = "linux")
+        && matches!(e.kind(), ErrorKind::NotFound | ErrorKind::ConnectionRefused | ErrorKind::ReadOnlyFilesystem)
 }
