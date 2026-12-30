@@ -71,12 +71,20 @@ impl Rules {
         if version < 2 {
             return Err(io::Error::other("this kernel's Landlock is too old (Linux 5.19 or newer needed)"));
         }
+        // With its own X server the app needs no socket without a file: none
+        // of those outside, the real X server's among them (Linux 6.12).
+        // Not otherwise: X11's library would give up at the refusal.
+        let scoped = if own_x11().is_some() && version >= 6 { 1 } else { 0 };
         let handled = CHANGE | if version >= 3 { TRUNCATE } else { 0 } | if reads { READ } else { 0 };
-        // SAFETY: the attribute's first field, with its size; the call gives
-        // a new descriptor that nothing else owns.
+        // struct landlock_ruleset_attr: files, network, scopes. Older kernels
+        // know only the first.
+        let attribute = [handled, 0, scoped];
+        let size = if scoped == 0 { size_of::<u64>() } else { size_of_val(&attribute) };
+        // SAFETY: the attribute, with its size; the call gives a new
+        // descriptor that nothing else owns.
         let fd = unsafe {
             let fd = done("Landlock rules", libc::syscall(
-                libc::SYS_landlock_create_ruleset, &handled as *const u64, size_of::<u64>(), 0 as c_ulong,
+                libc::SYS_landlock_create_ruleset, attribute.as_ptr(), size, 0 as c_ulong,
             ))?;
             OwnedFd::from_raw_fd(fd as i32)
         };
@@ -245,7 +253,9 @@ pub fn lock_and_try(role: Role) -> Vec<Tried> {
     let launcher = outside.get("launcher").unwrap_or("none");
     let memory = File::open(format!("/proc/{launcher}/mem"));
     let wallet = folder.join("wallets/pretend-wallet.txt");
-    let mut all = namespaces(role, &outside);
+    let (policy, confined) = policy();
+    let mut all = vec![policy];
+    all.extend(namespaces(role, &outside));
     all.extend([
         tried("Internet", role == Role::App, internet),
         tried("Wallet file", role == Role::Signer, std::fs::read(&wallet)),
@@ -257,18 +267,69 @@ pub fn lock_and_try(role: Role) -> Vec<Tried> {
         // SAFETY: a plain number; one thread still, as it needs.
         tried("New namespaces", false, done("unshare", unsafe { libc::unshare(libc::CLONE_NEWUSER) }.into())),
     ]);
+    // On Wayland the app keeps X11 for copying (as Gallium's does); it
+    // finds there only programs that use X11 too, not the signer.
+    let harmless = role == Role::App && std::env::var_os("WAYLAND_DISPLAY").is_some();
+    if std::env::var_os("DISPLAY").is_some() && !harmless {
+        // The signer needs the real X server: these work, and as planned.
+        let needed = role == Role::Signer && std::env::var_os("WAYLAND_DISPLAY").is_none();
+        all.push(tried("X11: seeing the screen", needed, x11(X11::Screen)));
+        all.push(tried("X11: seeing keys pressed", needed, x11(X11::Keys)));
+        all.push(tried("X11: pressing keys", needed, x11(X11::Press)));
+    }
     // Only what an ordinary program reaches on this computer.
     if let Some(at) = outside.get("session") {
         all.push(tried("Session D-Bus", role == Role::App, ask_bus(at)));
+        all.push(tried("Starting one over D-Bus", false, start_over_bus(at)));
     }
     if let Some(at) = outside.get("system") {
         all.push(tried("System D-Bus", role == Role::Bluetooth, ask_bus(at)));
+        all.push(tried("Asking for Bluetooth", role == Role::Bluetooth, ask_service(at, "org.bluez", "/")));
+        all.push(tried("Asking other services", false, ask_service(at, "org.freedesktop.systemd1", "/org/freedesktop/systemd1")));
     }
     if let Some(name) = outside.get("abstract") {
         let r = SocketAddr::from_abstract_name(name).and_then(|a| UnixStream::connect_addr(&a));
-        all.push(tried("Sockets without a file", role == Role::App, r));
+        // The app's box shares the system's network, and these with it; only
+        // a policy can keep it from them.
+        all.push(tried("Sockets without a file", role == Role::App && !confined && own_x11().is_none(), r));
     }
     all
+}
+
+/// With an X server of its own (`src/launcher/boxes.rs`): the real one.
+fn own_x11() -> Option<String> {
+    std::env::var("TESTSANDBOX_REAL_X11").ok()
+}
+
+enum X11 {
+    Screen,
+    Keys,
+    Press,
+}
+
+/// What X11 lets any program do to all others: a picture of the screen, the
+/// keys held down, and (only asking whether it could) pressing keys. With an
+/// X server of its own a program finds nobody else there, so what counts is
+/// whether it reaches the real one.
+fn x11(what: X11) -> io::Result<()> {
+    use x11rb::connection::Connection;
+    use x11rb::protocol::{xproto::{ConnectionExt, ImageFormat}, xtest::ConnectionExt as _};
+    let refused = |_| io::Error::from(io::ErrorKind::PermissionDenied);
+    if let Some(real) = own_x11() {
+        // The real one, by its file and by its name without a file.
+        let at = format!("/tmp/.X11-unix/X{}", real.trim_start_matches(':').split('.').next().unwrap_or_default());
+        return UnixStream::connect(&at)
+            .or_else(|_| UnixStream::connect_addr(&SocketAddr::from_abstract_name(&at)?))
+            .map(drop);
+    }
+    let (x, n) = x11rb::connect(None).map_err(|_| io::Error::from(io::ErrorKind::NotFound))?;
+    let root = x.setup().roots[n].root;
+    match what {
+        X11::Screen => x.get_image(ImageFormat::Z_PIXMAP, root, 0, 0, 8, 8, !0).map_err(io::Error::other)?.reply().map(drop),
+        X11::Keys => x.query_keymap().map_err(io::Error::other)?.reply().map(drop),
+        X11::Press => x.xtest_get_version(2, 2).map_err(io::Error::other)?.reply().map(drop),
+    }
+    .map_err(refused)
 }
 
 /// What the launcher said about the system outside the box.
@@ -320,6 +381,68 @@ fn home(own_files: bool) -> io::Result<()> {
         return Err(io::ErrorKind::NotFound.into());
     }
     std::fs::read_dir(home).map(drop)
+}
+
+/// The AppArmor profile or SELinux type this program runs under, and
+/// whether it is one of ours, and enforced.
+fn policy() -> (Tried, bool) {
+    let label = std::fs::read_to_string("/proc/self/attr/current").unwrap_or_default();
+    let label = label.trim_end_matches(['\0', '\n']);
+    let (what, name, on) = if label.contains(':') {
+        let on = std::fs::read_to_string("/sys/fs/selinux/enforce").is_ok_and(|e| e.trim() == "1");
+        ("SELinux", label.split(':').nth(2).unwrap_or_default(), on)
+    } else {
+        ("AppArmor", label.trim_end_matches(" (enforce)"), label.ends_with(" (enforce)"))
+    };
+    let ours = on && name.starts_with("testsandbox");
+    let result = if name.is_empty() { "none" } else { name }.to_string();
+    (Tried { what, result, as_planned: ours }, ours)
+}
+
+fn bus(at: &str) -> zbus::Result<zbus::blocking::Connection> {
+    zbus::blocking::connection::Builder::address(format!("unix:path={at}").as_str())?
+        .method_timeout(Duration::from_secs(3))
+        .build()
+}
+
+/// What a D-Bus answer means here: refused by a policy, or let through.
+fn bus_error(e: zbus::Error) -> io::Error {
+    let text = e.to_string();
+    match e {
+        zbus::Error::InputOutput(e) => io::Error::new(e.kind(), text),
+        zbus::Error::MethodError(name, ..) if name.ends_with(".AccessDenied") => io::ErrorKind::PermissionDenied.into(),
+        _ => io::Error::other(text),
+    }
+}
+
+/// Asks the user's systemd to start a service that does not exist: "no such
+/// service" says that it would have started one.
+fn start_over_bus(at: &str) -> io::Result<()> {
+    ask_bus(at)?;
+    let r = bus(at).and_then(|b| {
+        b.call_method(
+            Some("org.freedesktop.systemd1"), "/org/freedesktop/systemd1",
+            Some("org.freedesktop.systemd1.Manager"), "StartUnit",
+            &("testsandbox-no-such.service", "replace"),
+        )
+    });
+    match r {
+        Err(zbus::Error::MethodError(name, ..)) if name.ends_with(".NoSuchUnit") => Ok(()),
+        r => r.map(drop).map_err(bus_error),
+    }
+}
+
+/// Asks a system service something harmless. Any answer but a refusal, or
+/// none (it is being started, or is not there), says that the question was
+/// let through.
+fn ask_service(at: &str, name: &str, path: &str) -> io::Result<()> {
+    ask_bus(at)?;
+    let r = bus(at)
+        .and_then(|b| b.call_method(Some(name), path, Some("org.freedesktop.DBus.Introspectable"), "Introspect", &()));
+    match r.map(drop).map_err(bus_error) {
+        Err(e) if e.kind() == io::ErrorKind::PermissionDenied => Err(e),
+        _ => Ok(()),
+    }
 }
 
 /// Logs in to a D-Bus, as any program does first.

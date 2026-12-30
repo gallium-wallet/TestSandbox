@@ -1,0 +1,290 @@
+; SELinux: the launcher and the three programs, each with a type of its own,
+; after Gallium's policy, for Fedora's "targeted" policy. `policy.sh`
+; installs it and labels the files.
+;
+; testsandbox_launcher_t   makes the boxes and starts the three; no network
+; testsandbox_app_t        the network and the desktop; no wallet file
+; testsandbox_signer_t     the wallet file, drives, hardware wallets
+; testsandbox_bluetooth_t  the system's Bluetooth service and its window
+
+; ---- Types ----
+
+(type testsandbox_launcher_t)
+(type testsandbox_launcher_exec_t)
+(roletype unconfined_r testsandbox_launcher_t)
+(roletype object_r testsandbox_launcher_exec_t)
+(type testsandbox_app_t)
+(type testsandbox_app_exec_t)
+(roletype unconfined_r testsandbox_app_t)
+(roletype object_r testsandbox_app_exec_t)
+(type testsandbox_signer_t)
+(type testsandbox_signer_exec_t)
+(roletype unconfined_r testsandbox_signer_t)
+(roletype object_r testsandbox_signer_exec_t)
+(type testsandbox_bluetooth_t)
+(type testsandbox_bluetooth_exec_t)
+(roletype unconfined_r testsandbox_bluetooth_t)
+(roletype object_r testsandbox_bluetooth_exec_t)
+; The folder `wallets`.
+(type testsandbox_wallet_t)
+(roletype object_r testsandbox_wallet_t)
+; Memory shared with the desktop: the windows' pictures.
+(type testsandbox_tmpfs_t)
+(roletype object_r testsandbox_tmpfs_t)
+
+(typeattribute testsandbox_program)
+(typeattributeset testsandbox_program (testsandbox_app_t testsandbox_signer_t testsandbox_bluetooth_t))
+; The one that uses the desktop's services too. (Gallium's signer does as
+; well; here its box has no D-Bus.)
+(typeattribute testsandbox_desktop)
+(typeattributeset testsandbox_desktop (testsandbox_app_t))
+(typeattributeset domain (testsandbox_launcher_t testsandbox_app_t testsandbox_signer_t testsandbox_bluetooth_t))
+(typeattributeset file_type (testsandbox_launcher_exec_t testsandbox_app_exec_t testsandbox_signer_exec_t testsandbox_bluetooth_exec_t testsandbox_wallet_t testsandbox_tmpfs_t))
+(typeattributeset non_security_file_type (testsandbox_launcher_exec_t testsandbox_app_exec_t testsandbox_signer_exec_t testsandbox_bluetooth_exec_t testsandbox_wallet_t testsandbox_tmpfs_t))
+(typeattributeset non_auth_file_type (testsandbox_launcher_exec_t testsandbox_app_exec_t testsandbox_signer_exec_t testsandbox_bluetooth_exec_t testsandbox_wallet_t testsandbox_tmpfs_t))
+(typeattributeset exec_type (testsandbox_launcher_exec_t testsandbox_app_exec_t testsandbox_signer_exec_t testsandbox_bluetooth_exec_t))
+(typeattributeset entry_type (testsandbox_launcher_exec_t testsandbox_app_exec_t testsandbox_signer_exec_t testsandbox_bluetooth_exec_t))
+(typeattributeset application_exec_type (testsandbox_launcher_exec_t testsandbox_app_exec_t testsandbox_signer_exec_t testsandbox_bluetooth_exec_t))
+(typeattributeset user_home_type (testsandbox_wallet_t))
+(typetransition testsandbox_program tmpfs_t file testsandbox_tmpfs_t)
+
+; ---- Permissions by name ----
+
+(classpermission list_dir)
+(classpermissionset list_dir (dir (getattr search open read ioctl lock)))
+(classpermission change_dir)
+(classpermissionset change_dir (dir (getattr search open read ioctl lock write add_name remove_name create rename reparent setattr rmdir)))
+(classpermission read_file)
+(classpermissionset read_file (file (getattr open read ioctl lock map)))
+(classpermission change_file)
+(classpermissionset change_file (file (getattr open read ioctl lock map write append create rename link unlink setattr)))
+; A file, pipe or terminal opened by another program and passed on.
+(classpermission passed_file)
+(classpermissionset passed_file (file (getattr read write append ioctl lock)))
+(classpermission passed_pipe)
+(classpermissionset passed_pipe (fifo_file (getattr read write append ioctl lock)))
+(classpermission passed_terminal)
+(classpermissionset passed_terminal (chr_file (getattr read write append ioctl)))
+(classpermission use_device)
+(classpermissionset use_device (chr_file (getattr open read write append ioctl lock map)))
+
+; ---- The launcher ----
+
+(typetransition unconfined_t testsandbox_launcher_exec_t process testsandbox_launcher_t)
+(allow unconfined_t testsandbox_launcher_t (process (transition)))
+(allow testsandbox_launcher_t testsandbox_launcher_exec_t (file (entrypoint execute getattr open read map ioctl)))
+(allow testsandbox_launcher_t self (process (fork getsched sigchld signal sigkill signull getattr)))
+(allow testsandbox_launcher_t self list_dir)
+(allow testsandbox_launcher_t self (file (getattr open read write ioctl)))
+(allow testsandbox_launcher_t self (lnk_file (getattr read)))
+(allow testsandbox_launcher_t self passed_pipe)
+(allow testsandbox_launcher_t self (unix_stream_socket (create connect getattr getopt setopt read write ioctl shutdown bind listen accept)))
+(typetransition testsandbox_launcher_t testsandbox_app_exec_t process testsandbox_app_t)
+(allow testsandbox_launcher_t testsandbox_app_exec_t (file (execute getattr open read map)))
+(allow testsandbox_app_t testsandbox_app_exec_t (file (entrypoint execute getattr open read map ioctl)))
+(typetransition testsandbox_launcher_t testsandbox_signer_exec_t process testsandbox_signer_t)
+(allow testsandbox_launcher_t testsandbox_signer_exec_t (file (execute getattr open read map)))
+(allow testsandbox_signer_t testsandbox_signer_exec_t (file (entrypoint execute getattr open read map ioctl)))
+(typetransition testsandbox_launcher_t testsandbox_bluetooth_exec_t process testsandbox_bluetooth_t)
+(allow testsandbox_launcher_t testsandbox_bluetooth_exec_t (file (execute getattr open read map)))
+(allow testsandbox_bluetooth_t testsandbox_bluetooth_exec_t (file (entrypoint execute getattr open read map ioctl)))
+(allow testsandbox_launcher_t testsandbox_program (process (transition sigchld sigkill signal signull)))
+(dontaudit testsandbox_launcher_t testsandbox_program (process (noatsecure rlimitinh siginh)))
+(allow testsandbox_program testsandbox_launcher_t (fd (use)))
+(allow testsandbox_program testsandbox_launcher_t passed_pipe)
+(allow testsandbox_program testsandbox_launcher_t (process (sigchld)))
+; The app gets its pipe ends over the launcher's socket.
+(allow testsandbox_app_t testsandbox_launcher_t (unix_stream_socket (getattr getopt read write)))
+
+; The namespaces. The capability counts only inside them.
+(allow testsandbox_launcher_t self (user_namespace (create)))
+(allow testsandbox_launcher_t self (cap_userns (sys_admin)))
+
+; The files in the box: an empty root, with what is shown put into it.
+(allow testsandbox_launcher_t filesystem_type (filesystem (getattr)))
+(allow testsandbox_launcher_t tmpfs_t (filesystem (mount unmount)))
+(allow testsandbox_launcher_t proc_t (filesystem (mount)))
+(allow testsandbox_launcher_t fs_t (filesystem (unmount)))
+(allow testsandbox_launcher_t tmpfs_t (dir (getattr search open read write add_name remove_name create rmdir mounton)))
+(allow testsandbox_launcher_t tmpfs_t (file (create getattr open write mounton)))
+(allow testsandbox_launcher_t tmpfs_t (lnk_file (create getattr read)))
+(allow testsandbox_launcher_t root_t (dir (mounton)))
+(allow testsandbox_launcher_t tmp_t (dir (getattr search mounton)))
+; Finding what is shown, not reading it.
+(allow testsandbox_launcher_t file_type (dir (getattr search)))
+(allow testsandbox_launcher_t file_type (file (getattr)))
+(allow testsandbox_launcher_t file_type (lnk_file (getattr read)))
+(allow testsandbox_launcher_t file_type (sock_file (getattr)))
+
+; What it was started with, and what the programs get from it.
+(allow testsandbox_launcher_t unconfined_t (fd (use)))
+(allow testsandbox_launcher_t unconfined_t passed_pipe)
+(allow testsandbox_launcher_t user_devpts_t passed_terminal)
+(allow testsandbox_launcher_t user_tty_device_t passed_terminal)
+(allow testsandbox_launcher_t user_home_t passed_file)
+(allow testsandbox_launcher_t user_tmp_t passed_file)
+
+; Only for this test: whether an ordinary program reaches the buses.
+(allow testsandbox_launcher_t session_dbusd_tmp_t (sock_file (write)))
+(allow testsandbox_launcher_t unconfined_dbusd_t (unix_stream_socket (connectto)))
+(allow testsandbox_launcher_t system_dbusd_var_run_t (sock_file (write)))
+(allow testsandbox_launcher_t system_dbusd_t (unix_stream_socket (connectto)))
+
+; ---- All programs ----
+
+(allow testsandbox_program self (process (fork getsched setsched getrlimit setrlimit getattr signal sigkill signull sigchld setpgid getpgid getsession)))
+(allow testsandbox_program self list_dir)
+(allow testsandbox_program self (file (getattr open read write ioctl)))
+(allow testsandbox_program self (lnk_file (getattr read)))
+(allow testsandbox_program self (fifo_file (getattr open read write append ioctl lock)))
+(allow testsandbox_program self (fd (use)))
+(allow testsandbox_program self (unix_stream_socket (create connect getattr getopt setopt read write ioctl shutdown bind listen accept)))
+(allow testsandbox_program self (unix_dgram_socket (create connect getattr getopt setopt read write ioctl)))
+; Drawing without a graphics card makes its code as it runs. Refused where
+; the user has refused it to every program.
+(booleanif (not deny_execmem)
+    (true (allow testsandbox_program self (process (execmem)))))
+
+; What it was started with: a terminal, a pipe, a log, the journal.
+(allow testsandbox_program unconfined_t (fd (use)))
+(allow testsandbox_program unconfined_t passed_pipe)
+(allow testsandbox_program user_devpts_t passed_terminal)
+(allow testsandbox_program user_tty_device_t passed_terminal)
+(allow testsandbox_program user_home_t passed_file)
+(allow testsandbox_program user_tmp_t passed_file)
+
+; Who the user is, and the way to the folder.
+(allow testsandbox_program passwd_file_t read_file)
+(optional testsandbox_accounts_sssd
+    (allow testsandbox_program sssd_var_lib_t (dir (getattr search)))
+    (allow testsandbox_program sssd_var_lib_t (sock_file (getattr write)))
+    (allow testsandbox_program sssd_public_t list_dir)
+    (allow testsandbox_program sssd_public_t read_file)
+    (allow testsandbox_program sssd_t (unix_stream_socket (connectto))))
+(allow testsandbox_program filesystem_type (filesystem (getattr)))
+(allow testsandbox_program sysctl_fs_t (dir (getattr search)))
+(allow testsandbox_program binfmt_misc_fs_t (dir (getattr search)))
+(allow testsandbox_program home_root_t (dir (getattr search)))
+(allow testsandbox_program home_root_t (lnk_file (getattr read)))
+(allow testsandbox_program user_home_dir_t (dir (getattr search)))
+(allow testsandbox_program config_home_t (dir (getattr search)))
+
+; Fonts of the user's own.
+(allow testsandbox_program cache_home_t (dir (getattr search)))
+(allow testsandbox_program data_home_t (dir (getattr search)))
+(allow testsandbox_program gconf_home_t (dir (getattr search)))
+(allow testsandbox_program user_fonts_t list_dir)
+(allow testsandbox_program user_fonts_t read_file)
+(allow testsandbox_program user_fonts_t (lnk_file (getattr read)))
+(allow testsandbox_program user_fonts_cache_t list_dir)
+(allow testsandbox_program user_fonts_cache_t read_file)
+(allow testsandbox_program user_fonts_config_t list_dir)
+(allow testsandbox_program user_fonts_config_t read_file)
+(allow testsandbox_program user_fonts_config_t (lnk_file (getattr read)))
+
+; Drawing.
+(allow testsandbox_program dri_device_t use_device)
+(allow testsandbox_program hwdata_t list_dir)
+(allow testsandbox_program hwdata_t read_file)
+(allow testsandbox_program testsandbox_tmpfs_t change_file)
+
+; The desktop: Wayland or X11, D-Bus. SELinux tells programs apart, not
+; what they are asked for, and the desktop's all run as unconfined_t:
+; reaching one is reaching all of them. The user's systemd asks SELinux
+; before it does something: it starts nothing for these programs. The
+; Bluetooth program gets no further than its window: not the user's D-Bus.
+(allow testsandbox_program user_tmp_t (dir (getattr search)))
+(allow testsandbox_program user_tmp_t (lnk_file (getattr read)))
+(allow testsandbox_program user_tmp_t (sock_file (getattr write)))
+(allow testsandbox_desktop session_dbusd_tmp_t (dir (getattr search)))
+(allow testsandbox_desktop session_dbusd_tmp_t (sock_file (getattr write)))
+(allow testsandbox_program unconfined_t (unix_stream_socket (connectto getattr getopt read write ioctl shutdown)))
+(allow testsandbox_desktop unconfined_dbusd_t (unix_stream_socket (connectto)))
+(allow testsandbox_desktop unconfined_dbusd_t (dbus (send_msg)))
+(allow testsandbox_desktop unconfined_t (dbus (send_msg)))
+(allow unconfined_t testsandbox_desktop (dbus (send_msg)))
+(dontaudit testsandbox_bluetooth_t session_dbusd_tmp_t (dir (getattr search)))
+(dontaudit testsandbox_bluetooth_t session_dbusd_tmp_t (sock_file (getattr write)))
+(dontaudit testsandbox_bluetooth_t unconfined_dbusd_t (unix_stream_socket (connectto)))
+; X11's cookie; the app's copy and paste need it on Wayland too (through
+; Xwayland). It has the type of all files the user's programs keep in /tmp
+; and /run/user: these can be read, not changed.
+(allow testsandbox_program xauth_home_t read_file)
+(allow testsandbox_program user_tmp_t read_file)
+(allow testsandbox_program xserver_t (unix_stream_socket (connectto)))
+(allow testsandbox_program xserver_t (fd (use)))
+
+; Whether this policy is on, for the settings.
+(allow testsandbox_program security_t (file (getattr open read write)))
+(allow testsandbox_program security_t (security (compute_av)))
+
+; The way to the programs' own folder, and the box's own root.
+(allow testsandbox_program user_home_t (dir (getattr search)))
+(allow testsandbox_program tmpfs_t list_dir)
+(allow testsandbox_program tmpfs_t (lnk_file (getattr read)))
+
+; ---- The app ----
+
+; The internet, and finding a server's address.
+(allow testsandbox_app_t net_conf_t (dir (getattr search)))
+(allow testsandbox_app_t net_conf_t read_file)
+(allow testsandbox_app_t net_conf_t (lnk_file (getattr read)))
+; /run/systemd: for the app only. Its services look up internet names too, and
+; would do so for the signer. (Accounts of systemd-homed are asked for there
+; as well: with one, the signer does not find its folder.)
+(allow testsandbox_app_t init_var_run_t (dir (getattr search)))
+(optional testsandbox_accounts_systemd
+    (allow testsandbox_app_t systemd_userdbd_runtime_t list_dir)
+    (allow testsandbox_app_t systemd_userdbd_runtime_t (lnk_file (getattr read)))
+    (allow testsandbox_app_t systemd_userdbd_runtime_t (sock_file (getattr write)))
+    (allow testsandbox_app_t systemd_userdbd_t (unix_stream_socket (connectto))))
+(optional testsandbox_resolved
+    (allow testsandbox_app_t systemd_resolved_var_run_t (dir (getattr search)))
+    (allow testsandbox_app_t systemd_resolved_var_run_t (lnk_file (getattr read)))
+    (allow testsandbox_app_t systemd_resolved_var_run_t read_file)
+    (allow testsandbox_app_t systemd_resolved_var_run_t (sock_file (getattr write)))
+    (allow testsandbox_app_t systemd_resolved_t (unix_stream_socket (connectto))))
+(optional testsandbox_avahi
+    (allow testsandbox_app_t avahi_var_run_t (dir (getattr search)))
+    (allow testsandbox_app_t avahi_var_run_t (sock_file (getattr write)))
+    (allow testsandbox_app_t avahi_t (unix_stream_socket (connectto))))
+(allow testsandbox_app_t self (tcp_socket (create connect getattr getopt setopt read write ioctl shutdown)))
+; ("bind": the test chooses an address first; nothing is sent.)
+(allow testsandbox_app_t node_type (udp_socket (node_bind)))
+(allow testsandbox_app_t self (udp_socket (create bind connect getattr getopt setopt read write ioctl shutdown)))
+(allow testsandbox_app_t self (netlink_route_socket (create bind getattr getopt setopt read write nlmsg_read)))
+(allow testsandbox_app_t port_type (tcp_socket (name_connect)))
+
+; ---- The signer ----
+
+(allow testsandbox_signer_t testsandbox_wallet_t change_dir)
+(allow testsandbox_signer_t testsandbox_wallet_t change_file)
+
+; Key files on drives.
+(typeattribute testsandbox_drive)
+(typeattributeset testsandbox_drive (dosfs_t fusefs_t removable_t unlabeled_t))
+(allow testsandbox_signer_t testsandbox_drive change_dir)
+(allow testsandbox_signer_t testsandbox_drive change_file)
+
+; Hardware wallets (which ones: the udev rules), cameras and card readers;
+; what the system says of the devices plugged in.
+(allow testsandbox_signer_t usb_device_t use_device)
+(allow testsandbox_signer_t v4l_device_t use_device)
+(allow testsandbox_signer_t udev_var_run_t list_dir)
+(allow testsandbox_signer_t udev_var_run_t read_file)
+(allow testsandbox_signer_t self (netlink_kobject_uevent_socket (create bind getattr getopt setopt read write ioctl)))
+(allow testsandbox_signer_t pcscd_var_run_t (dir (getattr search)))
+(allow testsandbox_signer_t pcscd_var_run_t (sock_file (getattr write)))
+(allow testsandbox_signer_t pcscd_t (unix_stream_socket (connectto)))
+
+; ---- The Bluetooth program ----
+
+; The system's D-Bus, and on it the Bluetooth service, which asks back
+; before it pairs a device.
+(allow testsandbox_bluetooth_t system_dbusd_var_run_t (dir (getattr search)))
+(allow testsandbox_bluetooth_t system_dbusd_var_run_t (sock_file (getattr write)))
+(allow testsandbox_bluetooth_t system_dbusd_t (unix_stream_socket (connectto)))
+(allow testsandbox_bluetooth_t system_dbusd_t (dbus (send_msg)))
+(optional testsandbox_bluez
+    (allow testsandbox_bluetooth_t bluetooth_t (dbus (send_msg)))
+    (allow bluetooth_t testsandbox_bluetooth_t (dbus (send_msg))))

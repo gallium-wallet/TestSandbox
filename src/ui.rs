@@ -1,5 +1,6 @@
 //! The one window, used by all three programs.
 
+use std::io::Write;
 use std::rc::Rc;
 
 use slint::ComponentHandle;
@@ -61,11 +62,60 @@ pub fn window(name: &str, place: u8, tint: (u8, u8, u8), tried: &[Tried]) -> Tes
     let lines: Vec<Line> = tried
         .iter()
         .map(|t| {
-            eprintln!("{name}: {}: {}{}", t.what, t.result, if t.as_planned { "" } else { " (NOT AS PLANNED)" });
+            let note = if t.as_planned { "" } else { " (NOT AS PLANNED)" };
+            // In one piece: the programs share the log.
+            let line = format!("{name}: {}: {}{note}\n", t.what, t.result);
+            let _ = std::io::stderr().write_all(line.as_bytes());
             Line { what: t.what.into(), result: t.result.as_str().into(), as_planned: t.as_planned }
         })
         .collect();
     w.set_lines(Rc::new(slint::VecModel::from(lines)).into());
+    #[cfg(target_os = "linux")]
+    say_opened();
+    if std::env::var_os("TESTSANDBOX_REAL_X11").is_some() {
+        // The only window in an X server of its own.
+        w.window().set_position(slint::LogicalPosition::new(0.0, 0.0));
+        return w;
+    }
     w.window().set_position(slint::LogicalPosition::new(60.0 + 400.0 * f32::from(place), 160.0));
     w
+}
+
+/// Tells the launcher, once the window is open, that the box works.
+#[cfg(target_os = "linux")]
+fn say_opened() {
+    use std::os::fd::{FromRawFd, OwnedFd};
+    let Some(fd) = std::env::var("TESTSANDBOX_OPENED").ok().and_then(|n| n.parse().ok()) else { return };
+    // SAFETY: the launcher left this descriptor open for this, for us alone.
+    let mut say = std::fs::File::from(unsafe { OwnedFd::from_raw_fd(fd) });
+    slint::Timer::single_shot(std::time::Duration::from_millis(50), move || {
+        if std::env::var_os("TESTSANDBOX_REAL_X11").is_some() {
+            // Not at once: the window may still be on its way.
+            std::thread::spawn(|| {
+                let taken = (0..50).any(|_| {
+                    std::thread::sleep(std::time::Duration::from_millis(100));
+                    take_keyboard().is_ok()
+                });
+                if !taken {
+                    eprintln!("no keyboard in our own X server");
+                }
+            });
+        }
+        let _ = say.write_all(b"1");
+    });
+}
+
+/// In an X server of its own there is no window manager to give the window
+/// the keyboard.
+#[cfg(target_os = "linux")]
+fn take_keyboard() -> Result<(), Box<dyn std::error::Error>> {
+    use x11rb::connection::Connection;
+    use x11rb::protocol::xproto::{ConnectionExt, InputFocus, MapState};
+    let (x, n) = x11rb::connect(None)?;
+    for w in x.query_tree(x.setup().roots[n].root)?.reply()?.children.into_iter().rev() {
+        if x.get_window_attributes(w)?.reply()?.map_state == MapState::VIEWABLE {
+            return Ok(x.set_input_focus(InputFocus::POINTER_ROOT, w, x11rb::CURRENT_TIME)?.check()?);
+        }
+    }
+    Err("no window".into())
 }

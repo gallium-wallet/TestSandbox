@@ -83,9 +83,12 @@ fn socketpair() -> io::Result<(OwnedFd, OwnedFd)> {
 fn spawn(exe: &Path, stdin: &OwnedFd, stdout: Option<&OwnedFd>) -> io::Result<libc::pid_t> {
     // Only to compare: TESTSANDBOX_NO_BOX=1 leaves the boxes out.
     if std::env::var_os("TESTSANDBOX_NO_BOX").is_none() {
-        match boxes::spawn(exe, stdin, stdout) {
-            Ok(pid) => return Ok(pid),
-            Err(e) => eprintln!("launcher: no box for {}: {e}", exe.display()),
+        // Twice: a mere hiccup should not cost the box.
+        for what in ["trying again", "going without"] {
+            match boxes::spawn(exe, stdin, stdout) {
+                Ok(pid) => return Ok(pid),
+                Err(e) => eprintln!("launcher: no box for {}: {e}; {what}", exe.display()),
+            }
         }
     }
     let mut command = std::process::Command::new(exe);
@@ -357,6 +360,8 @@ fn start_and_watch() -> io::Result<()> {
             }
             return Err(e);
         }
+        #[cfg(target_os = "linux")]
+        boxes::ended(pid);
         if pid == app {
             eprintln!("launcher: the app ended");
             break;
@@ -385,6 +390,8 @@ fn start_and_watch() -> io::Result<()> {
                     libc::kill(pid, libc::SIGKILL);
                 }
                 if libc::waitpid(pid, std::ptr::null_mut(), if late { 0 } else { libc::WNOHANG }) == pid {
+                    #[cfg(target_os = "linux")]
+                    boxes::ended(pid);
                     eprintln!("launcher: {} ended{}", h.name, if late { " (stopped)" } else { "" });
                     h.pid = None;
                 }

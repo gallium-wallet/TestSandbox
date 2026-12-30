@@ -1,0 +1,220 @@
+# AppArmor: the launcher and the three programs, each with a profile of its
+# own, after Gallium's. `policy.sh` installs it, with the folder filled in.
+# 5.0 where the system has it: only with that a kernel without Ubuntu's own
+# additions (Arch, say) filters sockets without a file.
+abi <abi/@ABI@>,
+include <tunables/global>
+
+@{FOLDER}=@FOLDER@
+# The folders it is in.
+@{ABOVE}=@ABOVE@
+
+# The launcher: makes the boxes and starts the three programs, nothing else.
+# No internet. The capabilities count only inside the namespaces it makes.
+profile testsandbox @{FOLDER}/TestSandbox {
+  include <abstractions/base>
+  include <abstractions/consoles>
+
+  @{FOLDER}/TestSandbox mr,
+  # A cleaned environment, their own profiles.
+  @{FOLDER}/programs/app Px -> testsandbox-app,
+  @{FOLDER}/programs/signer Px -> testsandbox-signer,
+  @{FOLDER}/programs/bluetooth Px -> testsandbox-bluetooth,
+  signal (send) peer=testsandbox-*,
+
+  # The namespaces.
+  userns create,
+  capability sys_admin,
+  owner @{PROC}/@{pid}/{setgroups,uid_map,gid_map} w,
+
+  # The files in the box: an empty root, with what is shown put into it.
+  mount options in (rw, silent, rslave) -> /,
+  mount fstype=tmpfs options=(rw, nosuid, nodev) tmpfs -> /{tmp,dev/shm}/,
+  mount fstype=proc options=(rw, nosuid, nodev, noexec) proc -> /proc/,
+  mount options=(rw, rbind) /.real/** -> /**,
+  pivot_root oldroot=/tmp/.real/ /tmp/,
+  umount /.real/,
+  # The empty places for that: folders, and files for sockets and X11's key.
+  # Outside the box the user could make these names too, but only empty.
+  /tmp/.real/ w,
+  /.real/ w,
+  /{usr,bin,sbin,lib,lib32,lib64,etc,opt,nix,gnu,sys,dev,dev/shm,proc,tmp,var,var/cache,var/cache/fontconfig}/ w,
+  /{bin,sbin,lib,lib32,lib64} w,
+  /tmp/.X11-unix/ w,
+  /{media,mnt}/ w,
+  /run/ w,
+  /run/{current-system,opengl-driver,udev,user,user/*,media,dbus,pcscd,NetworkManager,systemd,systemd/resolve}/ w,
+  owner /run/user/*/{gdm,at-spi}/ w,
+  owner /run/user/*/{bus,wayland-*,.mutter-Xwaylandauth*,xauth_*,gdm/Xauthority} w,
+  owner @{HOME}/.Xauthority w,
+  @{ABOVE}/ w,
+  @{FOLDER}/{,programs/,wallets/} w,
+
+  # On X11: an X server for the app, and one for Bluetooth, and its key.
+  /usr/bin/Xephyr Px -> testsandbox-x11,
+  signal (send) peer=testsandbox-x11,
+  owner @{run}/user/*/testsandbox-x11-* rw,
+  /tmp/.X11-unix/X* w,
+  # Which numbers are taken.
+  unix (connect, send, receive) type=stream peer=(addr="@/tmp/.X11-unix/X*"),
+
+  # Only for this test: whether an ordinary program reaches the buses, and
+  # a socket for the programs to try.
+  /run/dbus/system_bus_socket rw,
+  owner /run/user/*/bus rw,
+  unix (create, bind, listen, getattr, shutdown, connect, send, receive),
+}
+
+# The X server of a program's own: a window on the real one. The program
+# talks to it, so it is held back as well.
+profile testsandbox-x11 {
+  include <abstractions/base>
+  include <abstractions/consoles>
+  include <abstractions/X>
+  include <abstractions/fonts>
+  include <abstractions/mesa>
+  include <abstractions/dri-common>
+  include <abstractions/dri-enumerate>
+  signal (receive) peer=testsandbox,
+  /usr/bin/Xephyr mr,
+  /usr/share/{X11,glvnd,fonts}/{,**} r,
+  /{etc,usr/share}/glvnd/egl_vendor.d/{,*.json} r,
+  /etc/passwd r,
+  /etc/nsswitch.conf r,
+  # The keyboard's layout.
+  /{usr/,}bin/{dash,bash,sh} ix,
+  /usr/bin/xkbcomp ix,
+  owner /tmp/server-*.xkm rw,
+  /var/lib/xkb/{,**} rw,
+  owner /tmp/.X[0-9]*-lock rwl,
+  owner /tmp/.tX[0-9]*-lock rwl,
+  /tmp/.X11-unix/ r,
+  owner /tmp/.X11-unix/X[0-9]* rw,
+  owner @{run}/user/*/testsandbox-x11-* r,
+}
+
+# "attach_disconnected" in the next three: a socket shown in a box was made
+# outside, so AppArmor takes its name to be outside too, and would refuse it.
+
+# The app, the program with the network: no wallet file.
+profile testsandbox-app @{FOLDER}/programs/app flags=(attach_disconnected) {
+  include <abstractions/base>
+  include <abstractions/consoles>
+  include <abstractions/X>
+  include <abstractions/wayland>
+  include <abstractions/fonts>
+  include <abstractions/freedesktop.org>
+  include <abstractions/mesa>
+  include <abstractions/dri-common>
+  include <abstractions/dri-enumerate>
+  # Which graphics drivers there are.
+  /{etc,usr/share}/glvnd/egl_vendor.d/{,*.json} r,
+  /{etc,usr/share}/egl/egl_external_platform.d/{,*.json} r,
+  /etc/vulkan/{,**} r,
+  /etc/passwd r,
+  /etc/nsswitch.conf r,
+  signal (receive) peer=testsandbox,
+  owner @{run}/user/*/testsandbox-x11-* r,
+  # Which policy it is under, to show it.
+  @{PROC}/@{pid}/attr/{,apparmor/}current r,
+  @{FOLDER}/programs/app mr,
+
+  include <abstractions/nameservice>
+  network inet stream,
+  network inet6 stream,
+  # Its pipe ends come over the launcher's socket.
+  unix (getattr, getopt) type=stream,
+  unix (receive, send) type=stream peer=(label=testsandbox),
+  # The test asks for a UDP address; nothing is sent.
+  network inet dgram,
+
+  # The desktop: light or dark, screen readers. Where the kernel cannot
+  # filter D-Bus messages, reaching the bus is reaching all of it.
+  include <abstractions/dbus-session-strict>
+  include <abstractions/dbus-accessibility>
+  owner @{run}/user/*/at-spi/bus* rw,
+  dbus send bus=session path=/org/a11y/bus peer=(name=org.a11y.Bus),
+  dbus send bus=session path=/org/freedesktop/portal/desktop
+       interface=org.freedesktop.portal.Settings,
+  dbus receive bus=session path=/org/freedesktop/portal/desktop
+       interface=org.freedesktop.portal.Settings,
+  dbus send bus=session path=/org/freedesktop/portal/desktop
+       interface=org.freedesktop.DBus.Properties
+       member={Get,GetAll},
+  dbus (send, receive) bus=session path=/org/freedesktop/Notifications,
+}
+
+# The signer: the wallet file, drives, hardware wallets; no network.
+profile testsandbox-signer @{FOLDER}/programs/signer flags=(attach_disconnected) {
+  include <abstractions/base>
+  include <abstractions/consoles>
+  include <abstractions/X>
+  include <abstractions/wayland>
+  include <abstractions/fonts>
+  include <abstractions/freedesktop.org>
+  include <abstractions/mesa>
+  include <abstractions/dri-common>
+  include <abstractions/dri-enumerate>
+  # Which graphics drivers there are.
+  /{etc,usr/share}/glvnd/egl_vendor.d/{,*.json} r,
+  /{etc,usr/share}/egl/egl_external_platform.d/{,*.json} r,
+  /etc/vulkan/{,**} r,
+  /etc/passwd r,
+  /etc/nsswitch.conf r,
+  signal (receive) peer=testsandbox,
+  owner @{run}/user/*/testsandbox-x11-* r,
+  # Which policy it is under, to show it.
+  @{PROC}/@{pid}/attr/{,apparmor/}current r,
+  @{FOLDER}/programs/signer mr,
+
+  owner @{FOLDER}/wallets/ r,
+  owner @{FOLDER}/wallets/** rw,
+
+  # Key files on drives.
+  /{media,mnt,run/media}/ r,
+  /{media,mnt,run/media}/*/ r,
+  /{media,run/media}/*/*/ r,
+  owner "/{media,mnt,run/media}/{*,*/*}/Gallium Keys/{,*}" rw,
+
+  # Hardware wallets, card readers, the camera.
+  /dev/hidraw* rw,
+  /dev/bus/usb/ r,
+  /dev/bus/usb/** rw,
+  @{run}/udev/data/* r,
+  @{sys}/bus/{,hid/,usb/}{,devices/} r,
+  @{sys}/class/{,hidraw/,video4linux/} r,
+  @{sys}/devices/** r,
+  @{run}/pcscd/pcscd.comm rw,
+  /dev/video* rw,
+  # No D-Bus: its box has none, so unlike Gallium's it needs no rules.
+}
+
+# Bluetooth: the system's Bluetooth service and its window.
+profile testsandbox-bluetooth @{FOLDER}/programs/bluetooth flags=(attach_disconnected) {
+  include <abstractions/base>
+  include <abstractions/consoles>
+  include <abstractions/X>
+  include <abstractions/wayland>
+  include <abstractions/fonts>
+  include <abstractions/freedesktop.org>
+  include <abstractions/mesa>
+  include <abstractions/dri-common>
+  include <abstractions/dri-enumerate>
+  # Which graphics drivers there are.
+  /{etc,usr/share}/glvnd/egl_vendor.d/{,*.json} r,
+  /{etc,usr/share}/egl/egl_external_platform.d/{,*.json} r,
+  /etc/vulkan/{,**} r,
+  /etc/passwd r,
+  /etc/nsswitch.conf r,
+  signal (receive) peer=testsandbox,
+  owner @{run}/user/*/testsandbox-x11-* r,
+  # Which policy it is under, to show it.
+  @{PROC}/@{pid}/attr/{,apparmor/}current r,
+  @{FOLDER}/programs/bluetooth mr,
+
+  # BlueZ, and nothing else on the system's bus.
+  include <abstractions/dbus-strict>
+  dbus send bus=system peer=(name=org.bluez),
+  dbus (send, receive) bus=system path=/org/bluez{,/**},
+  dbus receive bus=system path=/ interface=org.freedesktop.DBus.ObjectManager,
+}

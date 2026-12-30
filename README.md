@@ -66,29 +66,48 @@ The app should reach a proxy (Tor, for example): that is not solved yet.
 
 ### Linux
 
-64-bit Intel/AMD, in virtual machines: Debian 13, Fedora 45 and Ubuntu
-26.04 (with the profile below), each on X11 (Xvfb) and Wayland (Weston).
-Not tried yet: a real desktop, a real graphics card, ARM, USB devices and
-card readers in the box.
+64-bit Intel/AMD, with the policy (below) installed, on Ubuntu 26.04 and
+Fedora 45:
 
-|                          | App       | Signer    | Bluetooth |
-|--------------------------|-----------|-----------|-----------|
-| Internet                 | allowed   | blocked   | blocked   |
-| Pretend wallet file      | not there | allowed   | not there |
-| Your home folder         | not there | not there | not there |
-| Writing a file elsewhere | not there | not there | not there |
-| Starting a program       | blocked   | blocked   | blocked   |
-| The launcher's memory    | not there | not there | not there |
-| Seeing the launcher run  | not there | not there | not there |
-| Making new namespaces    | blocked   | blocked   | blocked   |
-| Session D-Bus            | allowed   | not there | not there |
-| System D-Bus             | not there | not there | allowed   |
-| Sockets without a file   | allowed   | not there | not there |
+|                             | App       | Signer    | Bluetooth |
+|-----------------------------|-----------|-----------|-----------|
+| Internet                    | allowed   | blocked   | blocked   |
+| Pretend wallet file         | not there | allowed   | not there |
+| Your home folder            | not there | not there | not there |
+| Writing a file elsewhere    | not there | not there | not there |
+| Starting a program          | blocked   | blocked   | blocked   |
+| The launcher's memory       | not there | not there | not there |
+| Seeing the launcher run     | not there | not there | not there |
+| Making new namespaces       | blocked   | blocked   | blocked   |
+| Session D-Bus               | allowed   | not there | not there |
+| Starting one over D-Bus     | blocked   | not there | not there |
+| System D-Bus                | not there | not there | allowed   |
+| Asking its other services   | not there | not there | blocked   |
+| Sockets without a file      | blocked   | not there | not there |
 
 "Not there": the program's box does not have it. Each window also shows
-the numbers of the namespaces its program is in, and whether each is its
-own or the system's. The app shares only the network with the system; the
-signer and Bluetooth share nothing.
+the policy its program is under, and the numbers of the namespaces it is
+in, and whether each is its own or the system's. The app shares only the
+network with the system; the signer and Bluetooth share nothing.
+
+Not every Linux can do all of it. What is missing is left out, and the
+windows say "NOT AS PLANNED":
+
+|                                  | Boxes | App starting programs over D-Bus | Bluetooth asking other services |
+|----------------------------------|-------|----------------------------------|---------------------------------|
+| Ubuntu, with the policy          | yes   | blocked                          | blocked                         |
+| Fedora, with the policy          | yes   | blocked                          | blocked                         |
+| Debian 13, with the policy       | yes   | allowed                          | allowed                         |
+| Arch, with AppArmor and policy   | yes   | allowed                          | allowed                         |
+| Arch, without AppArmor           | yes   | allowed                          | allowed                         |
+| Ubuntu, without the policy       | no    | allowed                          | allowed                         |
+
+In all but the last the signer reaches no D-Bus. Debian's kernel and
+Arch's D-Bus program cannot filter D-Bus messages.
+
+Tried in virtual machines: GNOME on Wayland (all four), KDE on Wayland
+(Arch), XFCE on X11 (Ubuntu). Not tried yet: a real graphics card, ARM, USB
+devices, cameras and card readers in the box.
 
 ## Replacing and closing
 
@@ -110,18 +129,42 @@ starts a new one with new pipes. Closing the app ends everything.
   system calls), and does not run without those two. Linux 5.19 or newer
   is needed, with Landlock on.
 
-Not every Linux lets an ordinary program make such boxes. Ubuntu 24.04 and
-newer does so only with an AppArmor profile: `testsandbox.apparmor` is one,
-and says how to install it. Without boxes the programs still run, with
-Landlock and seccomp only, and the windows say "NOT AS PLANNED" where that
-makes a difference: the signer then reaches D-Bus, and could ask a service
-there to act for it. `TESTSANDBOX_NO_BOX=1` leaves the boxes out, to
-compare.
+Not every Linux lets an ordinary program make such boxes: Ubuntu 24.04 and
+newer does so only with an AppArmor profile that allows it. If the box
+cannot be made, or the program's window does not open in it (tried twice),
+the program starts without one, with Landlock and seccomp only. That is
+decided before it is connected to anything, and never once its box has
+worked, so a program that was taken over cannot crash its way out.
+`TESTSANDBOX_NO_BOX=1` leaves the boxes out, to compare.
 
-What a box does not stop: the app can ask services on the session D-Bus,
-and Bluetooth those on the system's, to act for them (all of them, not just
-the one it needs). All three reach the window system; on X11 that lets a
-program watch and control other windows.
+### The policies
+
+`policy/` has a third layer, set by the system from outside: an AppArmor
+and an SELinux policy after Gallium's own, for the launcher and each of the
+programs. In the unpacked folder:
+
+    sudo sh policy/policy.sh install
+    sudo sh policy/policy.sh remove
+
+It installs the one this system uses. Moved to another folder, TestSandbox
+needs it installed again. The launcher's part allows the namespaces, and
+little else.
+
+### X11
+
+On X11 every program can see the screen, read all keys and press them in
+other windows: without more, the app can type into the signer's window
+(tried, with xdotool). So if Xephyr is installed (`xserver-xephyr` on Ubuntu
+and Debian), the app and Bluetooth each get a small X server of their own,
+shown as a window, and only the signer is on the real one. The app then
+does not find the signer. The price: its window cannot change its size,
+and copying between it and other programs does not work.
+`TESTSANDBOX_NO_OWN_X11=1` leaves this out. SELinux's policy here does not
+allow for it.
+
+It does not keep other programs you run from the signer's window: on X11
+nothing here can. On Wayland none of this is needed, and the signer and
+Bluetooth get no X11 at all.
 
 It does not protect against other programs you run: on Windows an
 ordinary program can still open the signer's memory (`log.txt` says so).
@@ -154,7 +197,8 @@ A run that types and clicks by itself, with a log:
 - `src/bin/app.rs`: the app; passes on what is typed.
 - `src/bin/signer.rs`, `src/bin/bluetooth.rs`: both are `src/helper.rs`,
   locked in differently.
-- `src/launcher/boxes.rs`: the boxes on Linux.
+- `src/launcher/boxes.rs`: the boxes on Linux, and the X servers.
+- `policy/`: the AppArmor and SELinux policies.
 - `src/lock/`: the macOS and Linux sandboxes, and trying out what is allowed.
 - `src/wire.rs`: texts over a pipe; taking pipes from the launcher.
 - `src/ui.rs`: the window.

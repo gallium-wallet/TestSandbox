@@ -17,6 +17,10 @@ libc = "0.2"
 
 [target.'cfg(target_os = "linux")'.dependencies]
 # Fontconfig is loaded when run: there is none to link with in the container.
+# Already used by the window library, for screen readers.
+zbus = "5"
+# So is this, for X11.
+x11rb = { version = "0.13", features = ["xtest"] }
 fontique = { version = "0.12", default-features = false, features = ["fontconfig-dlopen"] }
 
 [target.'cfg(windows)'.dependencies]
